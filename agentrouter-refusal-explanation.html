@@ -1,0 +1,1314 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Why AgentRouter Refused Generic Requests</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #eef3f8;
+      --ink: #17202a;
+      --muted: #5f6d7c;
+      --line: #d7dee8;
+      --accent: #175cff;
+      --accent-2: #0b7a55;
+      --warn: #a15c00;
+      --bad: #a53030;
+      --code-bg: #101722;
+      --code-ink: #f3f7ff;
+      --shadow: 0 18px 55px rgb(26 35 48 / 10%);
+    }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #11151b;
+      --surface: #181f28;
+      --surface-2: #202a36;
+      --ink: #eef3fb;
+      --muted: #a9b5c3;
+      --line: #313c49;
+      --accent: #7aa2ff;
+      --accent-2: #54c99c;
+      --warn: #f3b75c;
+      --bad: #ff8d8d;
+      --code-bg: #090d13;
+      --code-ink: #f5f8ff;
+      --shadow: 0 18px 55px rgb(0 0 0 / 24%);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 10% 0%, rgb(23 92 255 / 9%), transparent 28rem),
+        linear-gradient(180deg, var(--surface-2), var(--bg) 24rem);
+      color: var(--ink);
+      font-family:
+        Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", sans-serif;
+      line-height: 1.55;
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    .reading-bar {
+      position: fixed;
+      inset: 0 auto auto 0;
+      z-index: 50;
+      width: 100%;
+      height: 4px;
+      background: transparent;
+    }
+
+    .reading-bar span {
+      display: block;
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 120ms ease;
+    }
+
+    .shell {
+      width: min(1180px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 30px 0 60px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 0 0 24px;
+      padding: 12px 0;
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      backdrop-filter: blur(14px);
+    }
+
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .nav a,
+    .ghost-btn,
+    .segmented button,
+    .copy-btn {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink);
+      text-decoration: none;
+      transition:
+        border-color 160ms ease,
+        background 160ms ease,
+        color 160ms ease,
+        transform 160ms ease;
+    }
+
+    .nav a {
+      padding: 8px 11px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .nav a:hover,
+    .ghost-btn:hover,
+    .copy-btn:hover,
+    .segmented button:hover {
+      border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+      color: var(--accent);
+    }
+
+    .ghost-btn,
+    .copy-btn {
+      padding: 8px 11px;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
+      gap: 24px;
+      align-items: stretch;
+      padding: 34px 0 30px;
+    }
+
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--accent);
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3 {
+      margin: 0;
+      letter-spacing: 0;
+    }
+
+    h1 {
+      max-width: 880px;
+      font-size: clamp(2.15rem, 4vw, 4.8rem);
+      line-height: 1.03;
+    }
+
+    h2 {
+      margin-bottom: 14px;
+      font-size: clamp(1.45rem, 2vw, 2.1rem);
+    }
+
+    h3 {
+      margin-bottom: 8px;
+      font-size: 1.02rem;
+    }
+
+    p {
+      margin: 0 0 14px;
+    }
+
+    .lead {
+      max-width: 820px;
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 1.08rem;
+    }
+
+    .panel,
+    .metric,
+    .card,
+    .step,
+    .snippet {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+    }
+
+    .panel {
+      padding: 20px;
+    }
+
+    .verdict-panel {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+
+    .metric-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .metric {
+      padding: 14px;
+      box-shadow: none;
+    }
+
+    .metric strong {
+      display: block;
+      font-size: 1.35rem;
+      line-height: 1.1;
+    }
+
+    .metric span {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    section {
+      padding: 32px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .section-head p {
+      max-width: 720px;
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .callout {
+      padding: 18px;
+      border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    }
+
+    .callout strong {
+      color: var(--accent);
+    }
+
+    .lab {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    .segmented {
+      display: grid;
+      gap: 10px;
+    }
+
+    .segmented button {
+      display: block;
+      width: 100%;
+      padding: 14px;
+      text-align: left;
+    }
+
+    .segmented button[aria-pressed="true"] {
+      border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
+      background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+      color: var(--accent);
+    }
+
+    .scenario-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .badge.bad {
+      color: var(--bad);
+      background: color-mix(in srgb, var(--bad) 14%, var(--surface));
+    }
+
+    .badge.warn {
+      color: var(--warn);
+      background: color-mix(in srgb, var(--warn) 15%, var(--surface));
+    }
+
+    .badge.ok {
+      color: var(--accent-2);
+      background: color-mix(in srgb, var(--accent-2) 14%, var(--surface));
+    }
+
+    .check-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin: 16px 0;
+    }
+
+    .check {
+      display: flex;
+      gap: 8px;
+      min-width: 0;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .check.pass {
+      color: var(--accent-2);
+    }
+
+    .check.fail {
+      color: var(--bad);
+    }
+
+    .check strong {
+      color: inherit;
+    }
+
+    code,
+    pre {
+      font-family:
+        "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono",
+        monospace;
+    }
+
+    code {
+      padding: 0.1rem 0.32rem;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--surface-2);
+      font-size: 0.92em;
+    }
+
+    pre {
+      margin: 12px 0 0;
+      padding: 16px;
+      overflow-x: auto;
+      border-radius: 8px;
+      background: var(--code-bg);
+      color: var(--code-ink);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    pre code {
+      display: block;
+      padding: 0;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+    }
+
+    .code-shell {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--code-bg);
+    }
+
+    .code-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-bottom: 1px solid rgb(255 255 255 / 9%);
+      color: #cbd6e5;
+      font-size: 0.82rem;
+    }
+
+    .code-shell pre {
+      margin: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    .copy-btn {
+      min-width: 84px;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      font-size: 0.82rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      min-width: 0;
+      padding: 18px;
+      box-shadow: none;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .filter-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .filter-row input {
+      width: min(420px, 100%);
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      min-width: 820px;
+      border-collapse: collapse;
+    }
+
+    th,
+    td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-2);
+      font-size: 0.78rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    tr[hidden] {
+      display: none;
+    }
+
+    .flow-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 0.7fr);
+      gap: 16px;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      counter-reset: step;
+    }
+
+    .step {
+      position: relative;
+      min-height: 150px;
+      padding: 18px;
+      text-align: left;
+      box-shadow: none;
+    }
+
+    .step::before {
+      counter-increment: step;
+      content: counter(step);
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      margin-bottom: 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: white;
+      font-weight: 800;
+      font-size: 0.85rem;
+    }
+
+    .step[aria-pressed="true"] {
+      border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
+      background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+    }
+
+    .step p {
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    .snippet-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .snippet {
+      overflow: hidden;
+      box-shadow: none;
+    }
+
+    .snippet .snippet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .snippet .snippet-head p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .quiz {
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .quiz label {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+    }
+
+    .quiz input {
+      margin-top: 0.25rem;
+    }
+
+    .quiz-result {
+      min-height: 28px;
+      margin-top: 12px;
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .footer-note {
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    @media (max-width: 920px) {
+      .hero,
+      .lab,
+      .flow-layout,
+      .snippet-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .topbar {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .shell {
+        width: min(100% - 24px, 1180px);
+        padding-top: 18px;
+      }
+
+      .metric-row,
+      .check-grid,
+      .grid,
+      .flow {
+        grid-template-columns: 1fr;
+      }
+
+      .section-head,
+      .filter-row {
+        align-items: stretch;
+        flex-direction: column;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="reading-bar" aria-hidden="true"><span id="readingProgress"></span></div>
+  <main class="shell">
+    <div class="topbar">
+      <nav class="nav" aria-label="Page sections">
+        <a href="#answer">Answer</a>
+        <a href="#simulator">Simulator</a>
+        <a href="#mismatch">Mismatch</a>
+        <a href="#flow">Flow</a>
+        <a href="#snippets">Snippets</a>
+      </nav>
+      <button class="ghost-btn" id="themeToggle" type="button">Dark mode</button>
+    </div>
+
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Free Claude Code / AgentRouter explainer</p>
+        <h1>Why AgentRouter refused generic OpenAI or Anthropic requests</h1>
+        <p class="lead">
+          The failure was not just a wrong model name. AgentRouter accepted the
+          request when it looked like Claude Code, but refused simpler generic
+          adapters because they missed route, header, body, and stream details.
+        </p>
+      </div>
+      <aside class="panel verdict-panel" aria-label="Root cause summary">
+        <div>
+          <p class="eyebrow">Root cause</p>
+          <h2>Schema compatibility was not enough</h2>
+          <p>
+            AgentRouter appeared to gate the endpoint by Claude Code's full
+            wire contract, not only by whether the JSON looked Anthropic-like.
+          </p>
+        </div>
+        <div class="metric-row">
+          <div class="metric">
+            <strong>2</strong>
+            <span>generic adapter shapes failed</span>
+          </div>
+          <div class="metric">
+            <strong>1</strong>
+            <span>Claude Code-shaped flow worked</span>
+          </div>
+          <div class="metric">
+            <strong>5+</strong>
+            <span>protocol details had to match</span>
+          </div>
+        </div>
+      </aside>
+    </header>
+
+    <section id="answer">
+      <div class="section-head">
+        <div>
+          <h2>Short answer</h2>
+          <p>
+            AgentRouter needed a dedicated provider because the working request
+            matched Claude Code's Anthropic Messages client profile.
+          </p>
+        </div>
+      </div>
+      <div class="callout">
+        <p>
+          <strong>AgentRouter was validating more than the JSON schema.</strong>
+          The proxy had to send <code>POST /v1/messages?beta=true</code>,
+          use <code>x-api-key</code>, include Claude Code beta/client headers,
+          inject the <code>x-anthropic-billing-header:</code> system marker,
+          and return a complete Anthropic SSE stream.
+        </p>
+        <p>
+          OpenAI Responses style failed because it was the wrong protocol
+          family. Generic Anthropic style was closer, but still missed
+          Claude-Code-specific metadata and stream behavior.
+        </p>
+      </div>
+    </section>
+
+    <section id="simulator">
+      <div class="section-head">
+        <div>
+          <h2>Protocol simulator</h2>
+          <p>
+            Choose a request shape to see why AgentRouter accepted or refused it.
+          </p>
+        </div>
+      </div>
+
+      <div class="lab">
+        <div class="segmented" role="group" aria-label="Request shape selector">
+          <button type="button" data-scenario="openai" aria-pressed="false">
+            OpenAI Responses adapter
+          </button>
+          <button type="button" data-scenario="anthropic" aria-pressed="false">
+            Generic Anthropic adapter
+          </button>
+          <button type="button" data-scenario="claude" aria-pressed="true">
+            Claude Code-shaped AgentRouter
+          </button>
+        </div>
+
+        <article class="panel" aria-live="polite">
+          <div class="scenario-title">
+            <h3 id="scenarioName">Claude Code-shaped AgentRouter</h3>
+            <span class="badge ok" id="scenarioBadge">Accepted</span>
+          </div>
+          <p id="scenarioSummary">
+            This shape matches the route, headers, body marker, and SSE ending
+            AgentRouter expects for the Claude Code-compatible flow.
+          </p>
+          <div class="check-grid" id="scenarioChecks"></div>
+          <div class="code-shell">
+            <div class="code-toolbar">
+              <span id="scenarioCodeLabel">Working shape</span>
+              <button class="copy-btn" type="button" data-copy-target="scenarioCode">
+                Copy
+              </button>
+            </div>
+            <pre><code id="scenarioCode"></code></pre>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <div>
+          <h2>What failed</h2>
+          <p>
+            Each failed approach missed a different part of the required wire
+            contract.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <span class="badge bad">Failed</span>
+          <h3>OpenAI Responses style</h3>
+          <p>
+            Wrong protocol family. Endpoint, auth, request body, and stream
+            semantics did not look like Claude Code's Anthropic Messages traffic.
+          </p>
+        </article>
+        <article class="card">
+          <span class="badge warn">Incomplete</span>
+          <h3>Generic Anthropic style</h3>
+          <p>
+            The JSON was closer, but the request still missed Claude Code route
+            metadata, beta headers, billing marker, or compatible stream ending.
+          </p>
+        </article>
+        <article class="card">
+          <span class="badge ok">Worked</span>
+          <h3>Native AgentRouter provider</h3>
+          <p>
+            Dedicated provider sends the Claude Code-shaped request and normalizes
+            the upstream stream for Claude Code.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="mismatch">
+      <div class="section-head">
+        <div>
+          <h2>Mismatch details</h2>
+          <p>
+            Filter the table by terms such as <code>header</code>,
+            <code>stream</code>, <code>model</code>, or <code>endpoint</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="filter-row">
+        <input id="tableFilter" type="search" placeholder="Filter mismatch rows">
+        <button class="ghost-btn" id="clearFilter" type="button">Clear</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Area</th>
+              <th>Generic adapter behavior</th>
+              <th>AgentRouter-required behavior</th>
+              <th>Why it mattered</th>
+            </tr>
+          </thead>
+          <tbody id="mismatchRows">
+            <tr data-tags="endpoint route beta messages">
+              <td>Endpoint</td>
+              <td>OpenAI routes, or plain <code>/v1/messages</code>.</td>
+              <td><code>/v1/messages?beta=true</code>.</td>
+              <td>The query flag is part of the Claude Code route shape AgentRouter accepts.</td>
+            </tr>
+            <tr data-tags="auth header key x-api-key bearer">
+              <td>Auth header</td>
+              <td><code>Authorization: Bearer ...</code> in many generic providers.</td>
+              <td><code>x-api-key: ...</code>.</td>
+              <td>AgentRouter's Claude Code-compatible flow expects the Anthropic key header shape.</td>
+            </tr>
+            <tr data-tags="client identity headers user-agent x-app stainless">
+              <td>Client identity</td>
+              <td>Normal Python/httpx or proxy headers.</td>
+              <td><code>User-Agent: claude-cli/...</code>, <code>x-app: cli</code>, and Stainless runtime headers.</td>
+              <td>AgentRouter appears to gate this route by Claude Code client metadata.</td>
+            </tr>
+            <tr data-tags="beta header anthropic thinking tools">
+              <td>Beta headers</td>
+              <td>Missing or minimal Anthropic headers.</td>
+              <td><code>anthropic-beta</code> includes Claude Code beta flags.</td>
+              <td>Claude Code uses beta protocol features for tools, thinking, context, and related behavior.</td>
+            </tr>
+            <tr data-tags="system marker billing body">
+              <td>System marker</td>
+              <td>Only the user's normal system prompt.</td>
+              <td>A system text block containing <code>x-anthropic-billing-header:</code>.</td>
+              <td>The live request that worked included this marker, so the provider injects it when missing.</td>
+            </tr>
+            <tr data-tags="model listing static models">
+              <td>Model listing</td>
+              <td>Call <code>/models</code> and trust the result.</td>
+              <td>Use a verified static model id list for this flow.</td>
+              <td>AgentRouter's model listing endpoint was not usable for the Claude Code route during testing.</td>
+            </tr>
+            <tr data-tags="stream sse message_stop message_delta ending">
+              <td>SSE stream ending</td>
+              <td>Pass the upstream stream exactly as received.</td>
+              <td>Close missing Anthropic blocks and append <code>message_delta</code> plus <code>message_stop</code> if needed.</td>
+              <td>Claude Code expects a complete Anthropic SSE ending; missing tail events can produce empty or broken output.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="flow">
+      <div class="section-head">
+        <div>
+          <h2>Repo flow</h2>
+          <p>
+            Click a step to see what changed in this repo and why it mattered.
+          </p>
+        </div>
+      </div>
+
+      <div class="flow-layout">
+        <div class="flow">
+          <button class="step" type="button" data-step="route" aria-pressed="true">
+            <h3>Provider route</h3>
+            <p><code>agentrouter/deepseek-v4-pro</code> resolves to the new provider.</p>
+          </button>
+          <button class="step" type="button" data-step="client" aria-pressed="false">
+            <h3>Native client</h3>
+            <p>The provider builds a Claude Code-shaped Anthropic Messages request.</p>
+          </button>
+          <button class="step" type="button" data-step="protocol" aria-pressed="false">
+            <h3>Protocol fixes</h3>
+            <p>Headers, route, auth, model metadata, and system marker line up.</p>
+          </button>
+          <button class="step" type="button" data-step="stream" aria-pressed="false">
+            <h3>Stream compatibility</h3>
+            <p>Missing Anthropic close events are normalized for Claude Code.</p>
+          </button>
+        </div>
+
+        <article class="panel" aria-live="polite">
+          <p class="eyebrow">Selected step</p>
+          <h3 id="flowTitle">Provider route</h3>
+          <p id="flowText">
+            Settings and the provider registry now recognize
+            MODEL=agentrouter/deepseek-v4-pro and instantiate AgentRouterProvider.
+          </p>
+          <pre><code id="flowCode">config/settings.py
+providers/registry.py
+config/provider_catalog.py</code></pre>
+        </article>
+      </div>
+    </section>
+
+    <section id="snippets">
+      <div class="section-head">
+        <div>
+          <h2>Useful snippets</h2>
+          <p>
+            Copy safe placeholders or commands. No private token is stored in
+            this page.
+          </p>
+        </div>
+      </div>
+
+      <div class="snippet-grid">
+        <article class="snippet">
+          <div class="snippet-head">
+            <div>
+              <h3>Working AgentRouter request shape</h3>
+              <p>Safe placeholder request, not a real secret.</p>
+            </div>
+            <button class="copy-btn" type="button" data-copy-target="requestSnippet">
+              Copy
+            </button>
+          </div>
+          <pre><code id="requestSnippet">POST https://agentrouter.org/v1/messages?beta=true
+Accept: application/json
+Content-Type: application/json
+anthropic-version: 2023-06-01
+anthropic-beta: claude-code-20250219,...
+anthropic-dangerous-direct-browser-access: true
+x-app: cli
+x-api-key: &lt;AGENTROUTER_API_KEY&gt;
+User-Agent: claude-cli/...
+
+{
+  "model": "deepseek-v4-pro",
+  "messages": [
+    { "role": "user", "content": "Hello" }
+  ],
+  "system": [
+    {
+      "type": "text",
+      "text": "x-anthropic-billing-header: ..."
+    }
+  ],
+  "stream": true
+}</code></pre>
+        </article>
+
+        <article class="snippet">
+          <div class="snippet-head">
+            <div>
+              <h3>Plain command update</h3>
+              <p>Use this when global <code>fcc-claude</code> is stale.</p>
+            </div>
+            <button class="copy-btn" type="button" data-copy-target="installSnippet">
+              Copy
+            </button>
+          </div>
+          <pre><code id="installSnippet">uv tool install --force .</code></pre>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <div>
+          <h2>Quick check</h2>
+          <p>
+            Pick the items that explain why the generic adapters failed.
+          </p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="quiz" id="quiz">
+          <label>
+            <input type="checkbox" value="endpoint">
+            The request did not use <code>/v1/messages?beta=true</code>.
+          </label>
+          <label>
+            <input type="checkbox" value="model">
+            The model name could be routed as <code>agentrouter/deepseek-v4-pro</code>.
+          </label>
+          <label>
+            <input type="checkbox" value="headers">
+            Claude Code beta/client headers were missing.
+          </label>
+          <label>
+            <input type="checkbox" value="stream">
+            The SSE stream did not always end with the Anthropic events Claude Code expects.
+          </label>
+        </div>
+        <button class="ghost-btn" id="quizButton" type="button">Check answer</button>
+        <p class="quiz-result" id="quizResult"></p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Takeaway</h2>
+      <p>
+        Provider compatibility is not only about whether a service accepts
+        Anthropic JSON or OpenAI JSON. For Claude Code, the full wire contract
+        matters: route, query string, headers, model mapping, body markers, and
+        stream lifecycle. AgentRouter needed a dedicated provider because the
+        generic adapters did not reproduce that full contract.
+      </p>
+      <p class="footer-note">
+        This page intentionally contains no real API key or private request
+        payload. It documents only the request shape and integration root cause.
+      </p>
+    </section>
+  </main>
+
+  <script>
+    const scenarios = {
+      openai: {
+        name: "OpenAI Responses adapter",
+        badge: "Rejected",
+        badgeClass: "bad",
+        summary:
+          "This shape speaks the wrong protocol family for AgentRouter's Claude Code-compatible route.",
+        codeLabel: "Wrong protocol family",
+        checks: [
+          ["fail", "Endpoint", "OpenAI route, not /v1/messages?beta=true"],
+          ["fail", "Auth", "Often Authorization: Bearer instead of x-api-key"],
+          ["fail", "Body", "OpenAI Responses JSON, not Anthropic Messages"],
+          ["fail", "Stream", "OpenAI event model, not Anthropic SSE"]
+        ],
+        code: `POST https://agentrouter.org/v1/responses
+Authorization: Bearer <TOKEN>
+Content-Type: application/json
+
+{
+  "model": "deepseek-v4-pro",
+  "input": "Hello"
+}
+
+Result: refused because this is not the Claude Code Anthropic flow.`
+      },
+      anthropic: {
+        name: "Generic Anthropic adapter",
+        badge: "Incomplete",
+        badgeClass: "warn",
+        summary:
+          "The JSON shape is closer, but the request still misses Claude Code route and client metadata.",
+        codeLabel: "Close, but still missing details",
+        checks: [
+          ["fail", "Endpoint", "Usually /v1/messages without ?beta=true"],
+          ["pass", "Body", "Closer to Anthropic Messages"],
+          ["fail", "Headers", "Missing Claude Code beta/client headers"],
+          ["fail", "System", "Missing x-anthropic-billing-header marker"],
+          ["fail", "Stream", "May omit close events Claude Code expects"]
+        ],
+        code: `POST https://agentrouter.org/v1/messages
+x-api-key: <AGENTROUTER_API_KEY>
+anthropic-version: 2023-06-01
+
+{
+  "model": "deepseek-v4-pro",
+  "messages": [
+    { "role": "user", "content": "Hello" }
+  ],
+  "stream": true
+}
+
+Result: closer, but not the same Claude Code client profile.`
+      },
+      claude: {
+        name: "Claude Code-shaped AgentRouter",
+        badge: "Accepted",
+        badgeClass: "ok",
+        summary:
+          "This shape matches the route, headers, body marker, model slug, and stream ending expected by AgentRouter for Claude Code traffic.",
+        codeLabel: "Working shape",
+        checks: [
+          ["pass", "Endpoint", "/v1/messages?beta=true"],
+          ["pass", "Auth", "x-api-key header"],
+          ["pass", "Headers", "Claude Code beta/client metadata"],
+          ["pass", "System", "Billing marker injected when missing"],
+          ["pass", "Stream", "message_delta and message_stop normalized"]
+        ],
+        code: `POST https://agentrouter.org/v1/messages?beta=true
+x-api-key: <AGENTROUTER_API_KEY>
+anthropic-version: 2023-06-01
+anthropic-beta: claude-code-20250219,...
+anthropic-dangerous-direct-browser-access: true
+x-app: cli
+User-Agent: claude-cli/...
+
+{
+  "model": "deepseek-v4-pro",
+  "messages": [
+    { "role": "user", "content": "Hello" }
+  ],
+  "system": [
+    {
+      "type": "text",
+      "text": "x-anthropic-billing-header: ..."
+    }
+  ],
+  "stream": true
+}`
+      }
+    };
+
+    const flowSteps = {
+      route: {
+        title: "Provider route",
+        text:
+          "Settings and the provider registry now recognize MODEL=agentrouter/deepseek-v4-pro and instantiate AgentRouterProvider.",
+        code: `config/settings.py
+providers/registry.py
+config/provider_catalog.py`
+      },
+      client: {
+        title: "Native client",
+        text:
+          "providers/agentrouter/client.py builds the AgentRouter request directly instead of adapting it through OpenAI Responses.",
+        code: `providers/agentrouter/client.py
+
+_send_stream_request(...)
+POST /messages?beta=true`
+      },
+      protocol: {
+        title: "Protocol fixes",
+        text:
+          "The provider sends x-api-key, Claude Code beta headers, x-app: cli, User-Agent: claude-cli, and the billing system marker.",
+        code: `x-api-key: <AGENTROUTER_API_KEY>
+anthropic-beta: claude-code-20250219,...
+x-app: cli
+x-anthropic-billing-header: ...`
+      },
+      stream: {
+        title: "Stream compatibility",
+        text:
+          "If AgentRouter omits the final Anthropic SSE tail, the proxy closes unclosed blocks and appends message_delta plus message_stop.",
+        code: `event: message_delta
+data: {"delta":{"stop_reason":"end_turn"}}
+
+event: message_stop
+data: {"type":"message_stop"}`
+      }
+    };
+
+    const scenarioButtons = document.querySelectorAll("[data-scenario]");
+    const scenarioName = document.getElementById("scenarioName");
+    const scenarioBadge = document.getElementById("scenarioBadge");
+    const scenarioSummary = document.getElementById("scenarioSummary");
+    const scenarioChecks = document.getElementById("scenarioChecks");
+    const scenarioCodeLabel = document.getElementById("scenarioCodeLabel");
+    const scenarioCode = document.getElementById("scenarioCode");
+
+    function renderScenario(key) {
+      const scenario = scenarios[key];
+      scenarioButtons.forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.scenario === key));
+      });
+      scenarioName.textContent = scenario.name;
+      scenarioBadge.textContent = scenario.badge;
+      scenarioBadge.className = `badge ${scenario.badgeClass}`;
+      scenarioSummary.textContent = scenario.summary;
+      scenarioCodeLabel.textContent = scenario.codeLabel;
+      scenarioCode.textContent = scenario.code;
+      scenarioChecks.replaceChildren(
+        ...scenario.checks.map(([state, label, text]) => {
+          const item = document.createElement("div");
+          item.className = `check ${state}`;
+          item.innerHTML = `<strong>${state === "pass" ? "OK" : "MISS"}</strong> <span><b>${label}:</b> ${text}</span>`;
+          return item;
+        })
+      );
+    }
+
+    scenarioButtons.forEach((button) => {
+      button.addEventListener("click", () => renderScenario(button.dataset.scenario));
+    });
+
+    const flowButtons = document.querySelectorAll("[data-step]");
+    const flowTitle = document.getElementById("flowTitle");
+    const flowText = document.getElementById("flowText");
+    const flowCode = document.getElementById("flowCode");
+
+    function renderFlowStep(key) {
+      const step = flowSteps[key];
+      flowButtons.forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.step === key));
+      });
+      flowTitle.textContent = step.title;
+      flowText.textContent = step.text;
+      flowCode.textContent = step.code;
+    }
+
+    flowButtons.forEach((button) => {
+      button.addEventListener("click", () => renderFlowStep(button.dataset.step));
+    });
+
+    async function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      textarea.remove();
+    }
+
+    document.querySelectorAll("[data-copy-target]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copyTarget);
+        if (!target) return;
+        const original = button.textContent;
+        try {
+          await copyText(target.textContent);
+          button.textContent = "Copied";
+        } catch {
+          button.textContent = "Copy failed";
+        }
+        window.setTimeout(() => {
+          button.textContent = original;
+        }, 1200);
+      });
+    });
+
+    const tableFilter = document.getElementById("tableFilter");
+    const clearFilter = document.getElementById("clearFilter");
+    const rows = Array.from(document.querySelectorAll("#mismatchRows tr"));
+
+    function filterRows() {
+      const query = tableFilter.value.trim().toLowerCase();
+      rows.forEach((row) => {
+        const haystack = `${row.textContent} ${row.dataset.tags}`.toLowerCase();
+        row.hidden = query.length > 0 && !haystack.includes(query);
+      });
+    }
+
+    tableFilter.addEventListener("input", filterRows);
+    clearFilter.addEventListener("click", () => {
+      tableFilter.value = "";
+      filterRows();
+      tableFilter.focus();
+    });
+
+    const readingProgress = document.getElementById("readingProgress");
+
+    function updateReadingProgress() {
+      const scrollTop = document.documentElement.scrollTop || document.body.scrollTop;
+      const height = document.documentElement.scrollHeight - document.documentElement.clientHeight;
+      const progress = height > 0 ? Math.min(100, Math.max(0, (scrollTop / height) * 100)) : 0;
+      readingProgress.style.width = `${progress}%`;
+    }
+
+    window.addEventListener("scroll", updateReadingProgress, { passive: true });
+    window.addEventListener("resize", updateReadingProgress);
+
+    const themeToggle = document.getElementById("themeToggle");
+    const savedTheme = localStorage.getItem("agentrouterExplainerTheme");
+    if (savedTheme === "dark") {
+      document.documentElement.dataset.theme = "dark";
+      themeToggle.textContent = "Light mode";
+    }
+
+    themeToggle.addEventListener("click", () => {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      document.documentElement.dataset.theme = isDark ? "" : "dark";
+      localStorage.setItem("agentrouterExplainerTheme", isDark ? "light" : "dark");
+      themeToggle.textContent = isDark ? "Dark mode" : "Light mode";
+    });
+
+    const quizButton = document.getElementById("quizButton");
+    const quizResult = document.getElementById("quizResult");
+    const correctAnswers = new Set(["endpoint", "headers", "stream"]);
+
+    quizButton.addEventListener("click", () => {
+      const selected = Array.from(document.querySelectorAll("#quiz input:checked"))
+        .map((input) => input.value);
+      const selectedSet = new Set(selected);
+      const hasAllCorrect = Array.from(correctAnswers).every((value) => selectedSet.has(value));
+      const hasWrong = selected.some((value) => !correctAnswers.has(value));
+      if (hasAllCorrect && !hasWrong) {
+        quizResult.textContent = "Correct. The failure was route/client/stream shape, not just model routing.";
+        quizResult.style.color = "var(--accent-2)";
+      } else {
+        quizResult.textContent = "Not quite. Keep endpoint, Claude Code headers, and SSE ending selected; model routing itself was not the refusal cause.";
+        quizResult.style.color = "var(--warn)";
+      }
+    });
+
+    renderScenario("claude");
+    renderFlowStep("route");
+    updateReadingProgress();
+  </script>
+</body>
+</html>

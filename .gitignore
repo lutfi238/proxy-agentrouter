@@ -1,0 +1,21 @@
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Built binaries and local run artifacts
+*.exe
+*.exe~
+agentrouter-openai-proxy
+agentrouter-openai-proxy.exe
+
+# Logs and temporary files
+*.log
+tmp/
+temp/
+
+# Editor / OS metadata
+.DS_Store
+Thumbs.db
+.vscode/
+!.vscode/extensions.json
