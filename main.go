@@ -157,7 +157,13 @@ func loadConfig() config {
 		DefaultMaxTokens:    envInt("AGENTROUTER_DEFAULT_MAX_TOKENS", 32768),
 		Timeout:             timeout,
 		MaxBodyBytes:        int64(envInt("MAX_BODY_BYTES", 16*1024*1024)),
-		Models:              envCSV("AGENTROUTER_MODELS", []string{"claude-haiku-4-5-20251001", "claude-opus-4-6", "deepseek-v4-flash", "deepseek-v4-pro", "glm-5.1"}),
+		Models: envCSV("AGENTROUTER_MODELS", []string{
+			"claude-opus-4-6",
+			"claude-opus-4-7",
+			"claude-opus-4-8",
+			"glm-5.2",
+			"gpt-5.5",
+		}),
 	}
 }
 
@@ -179,8 +185,32 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/v1/chat/completions", s.handleChatCompletions)
 	mux.HandleFunc("/responses", s.handleResponses)
 	mux.HandleFunc("/v1/responses", s.handleResponses)
-	mux.HandleFunc("/", s.handleNotFound)
+	mux.HandleFunc("/messages", s.handleAnthropicMessages)
+	mux.HandleFunc("/v1/messages", s.handleAnthropicMessages)
+	mux.HandleFunc("/v1", s.handleDiscovery)
+	mux.HandleFunc("/", s.handleDiscovery)
 	return mux
+}
+
+func (s *server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && r.URL.Path != "/v1" {
+		s.handleNotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeOpenAIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"object":      "agentrouter_openai_proxy",
+		"api_version": "v1",
+		"endpoints": map[string]any{
+			"models":           "/v1/models",
+			"chat_completions": "/v1/chat/completions",
+			"responses":        "/v1/responses",
+		},
+	})
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -216,6 +246,336 @@ func (s *server) handleModels(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	writeOpenAIError(w, http.StatusNotFound, "endpoint not found", "invalid_request_error")
+}
+
+func (s *server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAnthropicError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
+		return
+	}
+
+	apiKey := anthropicAPIKey(r, s.cfg.FallbackAPIKey)
+	if apiKey == "" {
+		writeAnthropicError(w, http.StatusUnauthorized, "missing x-api-key, Authorization bearer token, or AGENTROUTER_API_KEY", "authentication_error")
+		return
+	}
+
+	rawRequest, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "failed to read request body: "+err.Error(), "invalid_request_error")
+		return
+	}
+	var body map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(rawRequest))
+	decoder.UseNumber()
+	if err := decoder.Decode(&body); err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error(), "invalid_request_error")
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid JSON body: trailing data", "invalid_request_error")
+		return
+	}
+	clientStream, _ := body["stream"].(bool)
+	if err := s.normalizeAnthropicRequest(body); err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, err.Error(), "invalid_request_error")
+		return
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		writeAnthropicError(w, http.StatusInternalServerError, "failed to encode upstream request", "api_error")
+		return
+	}
+	upstreamURL, err := upstreamMessagesURL(s.cfg)
+	if err != nil {
+		writeAnthropicError(w, http.StatusInternalServerError, "invalid AgentRouter upstream URL: "+err.Error(), "api_error")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
+	defer cancel()
+	upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL, bytes.NewReader(payload))
+	if err != nil {
+		writeAnthropicError(w, http.StatusInternalServerError, "failed to create upstream request", "api_error")
+		return
+	}
+	s.setUpstreamHeaders(upstreamReq, apiKey, true)
+	upstreamResp, err := s.client.Do(upstreamReq)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "AgentRouter request failed: "+err.Error(), "api_error")
+		return
+	}
+	defer upstreamResp.Body.Close()
+	if upstreamResp.StatusCode < 200 || upstreamResp.StatusCode >= 300 {
+		writeAnthropicUpstreamError(w, upstreamResp)
+		return
+	}
+	if clientStream {
+		streamAnthropicNative(w, upstreamResp.Body)
+		return
+	}
+	result, err := aggregateAnthropicSSE(upstreamResp.Body, stringValue(body["model"]))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "failed to aggregate AgentRouter response: "+err.Error(), "api_error")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func streamAnthropicNative(w http.ResponseWriter, body io.Reader) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	seenMessageStart := false
+	seenMessageStop := false
+	seenMessageDelta := false
+	seenContent := false
+	malformed := false
+	openBlocks := make(map[int]string)
+	allBlocks := make(map[int]string)
+	toolJSON := make(map[int]string)
+	toolInputValid := make(map[int]bool)
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		fmt.Fprintln(w, line)
+		if flusher != nil && line == "" {
+			flusher.Flush()
+		}
+		if value, ok := strings.CutPrefix(line, "data:"); ok {
+			var payload map[string]any
+			if json.Unmarshal([]byte(strings.TrimSpace(value)), &payload) != nil {
+				malformed = true
+				continue
+			}
+			switch stringValue(payload["type"]) {
+			case "message_start":
+				_, seenMessageStart = payload["message"].(map[string]any)
+				malformed = malformed || !seenMessageStart
+			case "content_block_start":
+				index, indexOK := anthropicBlockIndex(payload["index"])
+				block, blockOK := payload["content_block"].(map[string]any)
+				blockType := stringValue(block["type"])
+				if !indexOK || !blockOK || blockType == "" {
+					malformed = true
+					continue
+				}
+				seenContent = true
+				openBlocks[index] = blockType
+				allBlocks[index] = blockType
+				if blockType == "tool_use" {
+					_, toolInputValid[index] = block["input"].(map[string]any)
+				}
+			case "content_block_delta":
+				index, indexOK := anthropicBlockIndex(payload["index"])
+				delta, deltaOK := payload["delta"].(map[string]any)
+				if !indexOK || !deltaOK || openBlocks[index] == "" {
+					malformed = true
+					continue
+				}
+				seenContent = true
+				if partial, ok := delta["partial_json"].(string); ok {
+					toolJSON[index] += partial
+				}
+			case "content_block_stop":
+				index, ok := anthropicBlockIndex(payload["index"])
+				if !ok || openBlocks[index] == "" {
+					malformed = true
+					continue
+				}
+				delete(openBlocks, index)
+			case "message_delta":
+				delta, ok := payload["delta"].(map[string]any)
+				stopReason, reasonOK := delta["stop_reason"].(string)
+				if !ok || !reasonOK || strings.TrimSpace(stopReason) == "" {
+					malformed = true
+					continue
+				}
+				seenMessageDelta = true
+			case "message_stop", "error":
+				seenMessageStop = true
+			}
+		}
+	}
+	if scanner.Err() != nil || seenMessageStop || malformed || !seenMessageStart || !seenContent {
+		return
+	}
+	stopReason := "end_turn"
+	for index, blockType := range allBlocks {
+		if blockType != "tool_use" {
+			continue
+		}
+		if raw := toolJSON[index]; raw != "" {
+			var input map[string]any
+			if !decodeSingleJSONObject(raw, &input) {
+				return
+			}
+		} else if !toolInputValid[index] {
+			return
+		}
+		stopReason = "tool_use"
+	}
+	indices := make([]int, 0, len(openBlocks))
+	for index := range openBlocks {
+		indices = append(indices, index)
+	}
+	sort.Ints(indices)
+	for _, index := range indices {
+		writeAnthropicSSEEvent(w, flusher, "content_block_stop", map[string]any{
+			"type":  "content_block_stop",
+			"index": index,
+		})
+	}
+	if !seenMessageDelta {
+		writeAnthropicSSEEvent(w, flusher, "message_delta", map[string]any{
+			"type":  "message_delta",
+			"delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil},
+			"usage": map[string]any{"output_tokens": 0},
+		})
+	}
+	writeAnthropicSSEEvent(w, flusher, "message_stop", map[string]any{"type": "message_stop"})
+}
+
+func anthropicBlockIndex(value any) (int, bool) {
+	var index int
+	switch v := value.(type) {
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		index = int(n)
+	case float64:
+		if v < 0 || v != float64(int(v)) {
+			return 0, false
+		}
+		index = int(v)
+	case int:
+		if v < 0 {
+			return 0, false
+		}
+		index = v
+	default:
+		return 0, false
+	}
+	return index, true
+}
+
+func decodeSingleJSONObject(raw string, target *map[string]any) bool {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil || *target == nil {
+		return false
+	}
+	var trailing any
+	return errors.Is(decoder.Decode(&trailing), io.EOF)
+}
+
+func writeAnthropicSSEEvent(w io.Writer, flusher http.Flusher, event string, payload map[string]any) {
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, mustJSON(payload))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func anthropicAPIKey(r *http.Request, fallback string) string {
+	for _, key := range []string{r.Header.Get("x-api-key"), bearerToken(r.Header.Get("Authorization")), fallback} {
+		if !isLocalClientAPIKey(key) {
+			return strings.TrimSpace(key)
+		}
+	}
+	return ""
+}
+
+func (s *server) normalizeAnthropicRequest(body map[string]any) error {
+	modelValue, ok := body["model"].(string)
+	if !ok {
+		return errors.New("model must be a non-empty string")
+	}
+	model := strings.TrimSpace(modelValue)
+	if model == "" {
+		return errors.New("model is required")
+	}
+	messages, ok := body["messages"].([]any)
+	if !ok || len(messages) == 0 {
+		return errors.New("messages must contain at least one item")
+	}
+	if s.cfg.ModelPrefix != "" && strings.HasPrefix(model, s.cfg.ModelPrefix) {
+		model = strings.TrimPrefix(model, s.cfg.ModelPrefix)
+	}
+	if strings.TrimSpace(model) == "" {
+		return errors.New("model is required after prefix stripping")
+	}
+	body["model"] = model
+	body["stream"] = true
+	if intValue(body["max_tokens"]) <= 0 {
+		body["max_tokens"] = s.cfg.DefaultMaxTokens
+	}
+	if s.cfg.InjectBillingHeader && strings.TrimSpace(s.cfg.BillingHeaderText) != "" {
+		if !anthropicSystemHasBillingHeader(body["system"]) {
+			systemBlocks := nativeAnthropicSystemBlocks(body["system"])
+			systemBlocks = append([]map[string]any{textBlock(s.cfg.BillingHeaderText)}, systemBlocks...)
+			body["system"] = systemBlocks
+		}
+	}
+	return nil
+}
+
+func anthropicSystemHasBillingHeader(system any) bool {
+	raw, _ := json.Marshal(system)
+	return strings.Contains(strings.ToLower(string(raw)), "x-anthropic-billing-header:")
+}
+
+func nativeAnthropicSystemBlocks(system any) []map[string]any {
+	switch value := system.(type) {
+	case nil:
+		return nil
+	case string:
+		return []map[string]any{textBlock(value)}
+	case map[string]any:
+		return []map[string]any{value}
+	case []any:
+		blocks := make([]map[string]any, 0, len(value))
+		for _, item := range value {
+			if block, ok := item.(map[string]any); ok {
+				blocks = append(blocks, block)
+				continue
+			}
+			blocks = append(blocks, textBlock(fmt.Sprint(item)))
+		}
+		return blocks
+	default:
+		return []map[string]any{textBlock(fmt.Sprint(value))}
+	}
+}
+
+func writeAnthropicError(w http.ResponseWriter, status int, message string, errorType string) {
+	writeJSON(w, status, map[string]any{
+		"type": "error",
+		"error": map[string]any{
+			"type":    errorType,
+			"message": message,
+		},
+	})
+}
+
+func writeAnthropicUpstreamError(w http.ResponseWriter, resp *http.Response) {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	var payload any
+	if len(raw) > 0 && json.Unmarshal(raw, &payload) == nil {
+		writeJSON(w, resp.StatusCode, payload)
+		return
+	}
+	message := strings.TrimSpace(string(raw))
+	if message == "" {
+		message = resp.Status
+	}
+	writeAnthropicError(w, resp.StatusCode, message, "api_error")
 }
 
 func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -925,6 +1285,221 @@ func transformAnthropicSSEToOpenAIResponse(body io.Reader, requestedModel string
 	if usage != nil {
 		result["usage"] = usage
 	}
+	return result, nil
+}
+
+func aggregateAnthropicSSE(body io.Reader, requestedModel string) (map[string]any, error) {
+	type blockState struct {
+		block   map[string]any
+		toolRaw string
+	}
+
+	result := map[string]any{
+		"id":            "msg_" + randomHex(12),
+		"type":          "message",
+		"role":          "assistant",
+		"model":         requestedModel,
+		"stop_reason":   nil,
+		"stop_sequence": nil,
+	}
+	usage := map[string]any{"input_tokens": 0, "output_tokens": 0}
+	blocks := make(map[int]*blockState)
+	seenMessageStart := false
+	seenMessageStop := false
+	seenMessageDelta := false
+
+	mergeUsage := func(value any) {
+		upstreamUsage, ok := value.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, item := range upstreamUsage {
+			usage[key] = item
+		}
+	}
+	processFrame := func(dataLines []string) error {
+		if len(dataLines) == 0 {
+			return nil
+		}
+		data := strings.Join(dataLines, "\n")
+		if strings.TrimSpace(data) == "[DONE]" {
+			return nil
+		}
+		var payload map[string]any
+		decoder := json.NewDecoder(strings.NewReader(data))
+		decoder.UseNumber()
+		if err := decoder.Decode(&payload); err != nil {
+			return fmt.Errorf("invalid SSE JSON: %w", err)
+		}
+		var trailing any
+		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return errors.New("invalid SSE JSON: trailing data")
+		}
+		switch stringValue(payload["type"]) {
+		case "message_start":
+			message, ok := payload["message"].(map[string]any)
+			if !ok {
+				return errors.New("invalid message_start: message must be an object")
+			}
+			seenMessageStart = true
+			for key, value := range message {
+				switch key {
+				case "content", "role", "type", "usage":
+					continue
+				default:
+					result[key] = value
+				}
+			}
+			if id := stringValue(message["id"]); id != "" {
+				result["id"] = id
+			}
+			if model := stringValue(message["model"]); model != "" {
+				result["model"] = model
+			}
+			mergeUsage(message["usage"])
+		case "content_block_start":
+			index, indexOK := anthropicBlockIndex(payload["index"])
+			block, blockOK := payload["content_block"].(map[string]any)
+			if !indexOK || !blockOK || stringValue(block["type"]) == "" {
+				return errors.New("invalid content_block_start")
+			}
+			copyBlock := make(map[string]any, len(block))
+			for key, value := range block {
+				copyBlock[key] = value
+			}
+			state := &blockState{block: copyBlock}
+			if stringValue(copyBlock["type"]) == "tool_use" {
+				if input, ok := copyBlock["input"].(map[string]any); ok && len(input) == 0 {
+					copyBlock["input"] = map[string]any{}
+				}
+			}
+			blocks[index] = state
+		case "content_block_delta":
+			index, indexOK := anthropicBlockIndex(payload["index"])
+			if !indexOK {
+				return errors.New("invalid content_block_delta index")
+			}
+			state := blocks[index]
+			if state == nil {
+				return errors.New("content_block_delta received before content_block_start")
+			}
+			delta, ok := payload["delta"].(map[string]any)
+			if !ok {
+				return errors.New("invalid content_block_delta")
+			}
+			if text, exists := delta["text"]; exists {
+				state.block["type"] = "text"
+				state.block["text"] = stringValue(state.block["text"]) + stringValue(text)
+			}
+			if partial, exists := delta["partial_json"]; exists {
+				state.toolRaw += stringValue(partial)
+			}
+			if thinking, exists := delta["thinking"]; exists {
+				state.block["thinking"] = stringValue(state.block["thinking"]) + stringValue(thinking)
+			}
+			if signature, exists := delta["signature"]; exists {
+				state.block["signature"] = stringValue(state.block["signature"]) + stringValue(signature)
+			}
+		case "message_delta":
+			seenMessageDelta = true
+			if delta, ok := payload["delta"].(map[string]any); ok {
+				if stopReason, exists := delta["stop_reason"]; exists {
+					result["stop_reason"] = stopReason
+				}
+				if stopSequence, exists := delta["stop_sequence"]; exists {
+					result["stop_sequence"] = stopSequence
+				}
+			}
+			mergeUsage(payload["usage"])
+		case "message_stop":
+			seenMessageStop = true
+		case "error":
+			if upstreamError, ok := payload["error"].(map[string]any); ok {
+				return fmt.Errorf("upstream %s: %s", stringValue(upstreamError["type"]), stringValue(upstreamError["message"]))
+			}
+			return errors.New("upstream Anthropic stream error")
+		}
+		return nil
+	}
+
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	var dataLines []string
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if line == "" {
+			if err := processFrame(dataLines); err != nil {
+				return nil, err
+			}
+			dataLines = nil
+			continue
+		}
+		if value, ok := strings.CutPrefix(line, "data:"); ok {
+			dataLines = append(dataLines, strings.TrimPrefix(value, " "))
+		}
+	}
+	if len(dataLines) > 0 {
+		if err := processFrame(dataLines); err != nil {
+			return nil, err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if !seenMessageStart {
+		return nil, errors.New("upstream Anthropic stream ended without message_start")
+	}
+	eofWithoutStop := !seenMessageStop
+	if !seenMessageStop {
+		if len(blocks) == 0 {
+			return nil, errors.New("upstream Anthropic stream ended before content or message_stop")
+		}
+	}
+
+	indices := make([]int, 0, len(blocks))
+	for index := range blocks {
+		indices = append(indices, index)
+	}
+	sort.Ints(indices)
+	content := make([]map[string]any, 0, len(indices))
+	seenToolUse := false
+	for _, index := range indices {
+		state := blocks[index]
+		if stringValue(state.block["type"]) == "tool_use" {
+			seenToolUse = true
+			initial, initialOK := state.block["input"].(map[string]any)
+			if !initialOK || initial == nil {
+				initial = map[string]any{}
+				if invalid, exists := state.block["input"]; exists && invalid != nil {
+					initial["_raw"] = stringValue(invalid)
+				}
+			}
+			if state.toolRaw != "" {
+				var input map[string]any
+				if !decodeSingleJSONObject(state.toolRaw, &input) {
+					if eofWithoutStop {
+						return nil, errors.New("upstream Anthropic tool input ended before valid JSON")
+					}
+					initial = map[string]any{"_raw": state.toolRaw}
+				} else {
+					for key, value := range input {
+						initial[key] = value
+					}
+				}
+			}
+			state.block["input"] = initial
+		}
+		content = append(content, state.block)
+	}
+	if eofWithoutStop && !seenMessageDelta {
+		if seenToolUse {
+			result["stop_reason"] = "tool_use"
+		} else {
+			result["stop_reason"] = "end_turn"
+		}
+	}
+	result["content"] = content
+	result["usage"] = usage
 	return result, nil
 }
 

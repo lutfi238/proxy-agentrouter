@@ -4,17 +4,25 @@ Ultra-lightweight OpenAI-compatible reverse proxy for AgentRouter.
 
 The server exposes the endpoints most OpenAI-compatible clients expect:
 
+- `GET /`
+- `GET /v1`
 - `POST /chat/completions`
 - `POST /v1/chat/completions`
 - `POST /responses`
 - `POST /v1/responses`
+- `POST /messages`
+- `POST /v1/messages`
 - `GET /models`
 - `GET /v1/models`
 - `GET /healthz`
 
+`GET /` and `GET /v1` return discovery metadata so clients that test the configured base URL directly receive a successful JSON response.
+
 It accepts standard OpenAI Chat Completions requests, maps them to AgentRouter's Anthropic Messages-style request shape, forwards the API key as `x-api-key`, and converts AgentRouter responses back into OpenAI chat completion JSON or OpenAI streaming SSE chunks.
 
 It also includes an OpenAI Responses API shim for clients that can use `/v1/responses`; the shim converts Responses input into the same AgentRouter-backed chat flow and emits Responses-style SSE events.
+
+Anthropic-compatible clients can call `/messages` or `/v1/messages` directly. The proxy preserves native Anthropic request and response shapes while applying the AgentRouter authentication and Claude Code-compatible wire details.
 
 AgentRouter rejected generic OpenAI-compatible upstream calls during live testing, so the default mode intentionally uses the Claude Code-shaped Anthropic Messages route that AgentRouter accepts.
 
@@ -47,7 +55,7 @@ Most deployments only need these values:
 LISTEN_ADDR=:7676
 OPENAI_BASE_URL=http://localhost:7676/v1
 OPENAI_API_KEY=local-placeholder-key
-OPENAI_MODEL=deepseek-v4-pro
+OPENAI_MODEL=glm-5.2
 AGENTROUTER_BASE_URL=https://agentrouter.org
 AGENTROUTER_UPSTREAM_MODE=anthropic
 AGENTROUTER_MESSAGES_PATH=/v1/messages?beta=true
@@ -71,10 +79,12 @@ AGENTROUTER_INJECT_BILLING_HEADER=true
 AGENTROUTER_BILLING_HEADER=x-anthropic-billing-header: cc_version=2.1.145.560; cc_entrypoint=sdk-cli; cch=00000;
 AGENTROUTER_MODEL_PREFIX=agentrouter/
 AGENTROUTER_DEFAULT_MAX_TOKENS=65536
-AGENTROUTER_MODELS=claude-haiku-4-5-20251001,claude-opus-4-6,deepseek-v4-flash,deepseek-v4-pro,glm-5.1
+AGENTROUTER_MODELS=claude-opus-4-6,claude-opus-4-7,claude-opus-4-8,glm-5.2,gpt-5.5
 ```
 
-If a client sends `model: "agentrouter/deepseek-v4-pro"`, the default `AGENTROUTER_MODEL_PREFIX` strips `agentrouter/` before forwarding `deepseek-v4-pro` upstream.
+If a client sends `model: "agentrouter/glm-5.2"`, the default `AGENTROUTER_MODEL_PREFIX` strips `agentrouter/` before forwarding `glm-5.2` upstream.
+
+`gpt-5.5` is included because AgentRouter advertises it, but live testing through the Anthropic Messages compatibility path has produced truncated output and provider-side `content-blocked` responses for benign prompts. Prefer `glm-5.2` until upstream compatibility stabilizes.
 
 ## Run locally
 
@@ -90,7 +100,7 @@ $env:AGENTROUTER_TOKEN = "your-agentrouter-token"
 curl.exe http://localhost:7676/v1/chat/completions `
   -H "Authorization: Bearer $env:AGENTROUTER_TOKEN" `
   -H "Content-Type: application/json" `
-  -d '{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"Say hello"}],"max_tokens":128}'
+  -d '{"model":"glm-5.2","messages":[{"role":"user","content":"Say hello"}],"max_tokens":128}'
 ```
 
 Streaming:
@@ -99,7 +109,7 @@ Streaming:
 curl.exe -N http://localhost:7676/v1/chat/completions `
   -H "Authorization: Bearer $env:AGENTROUTER_TOKEN" `
   -H "Content-Type: application/json" `
-  -d '{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"Stream a short greeting"}],"stream":true}'
+  -d '{"model":"glm-5.2","messages":[{"role":"user","content":"Stream a short greeting"}],"stream":true}'
 ```
 
 ## Point clients at it
@@ -109,7 +119,7 @@ Use this proxy as the OpenAI base URL:
 ```text
 OPENAI_BASE_URL=http://localhost:7676/v1
 OPENAI_API_KEY=local-placeholder-key
-OPENAI_MODEL=deepseek-v4-pro
+OPENAI_MODEL=glm-5.2
 ```
 
 `OPENAI_API_KEY` is only a client-side placeholder when `AGENTROUTER_API_KEY` is configured in `.env`; the proxy uses the AgentRouter key server-side.
@@ -119,6 +129,18 @@ For apps that ask for a full endpoint, use:
 ```text
 http://localhost:7676/v1/chat/completions
 ```
+
+## Anthropic-compatible clients
+
+For clients whose provider type is `Anthropic Compatible`, use:
+
+```text
+Base URL: http://localhost:7676
+API Key:  local-placeholder-key
+Model:    glm-5.2
+```
+
+These clients append `/v1/messages` themselves. Do not include `/v1/messages` in the base URL unless the client explicitly asks for a full endpoint. The proxy accepts `x-api-key` or a bearer token and replaces local placeholder keys with the server-side AgentRouter token from `.env`.
 
 ## VS Code: OAI Compatible Copilot
 
@@ -131,9 +153,9 @@ Recommended VS Code settings:
   "oaicopilot.baseUrl": "http://localhost:7676/v1",
   "oaicopilot.models": [
     {
-      "id": "deepseek-v4-pro",
+      "id": "glm-5.2",
       "owned_by": "agentrouter",
-      "displayName": "AgentRouter DeepSeek V4 Pro",
+      "displayName": "AgentRouter GLM 5.2",
       "apiMode": "openai",
       "family": "oai-compatible",
       "context_length": 128000,
@@ -180,8 +202,8 @@ Recommended Zed settings:
         "api_url": "http://localhost:7676/v1",
         "available_models": [
           {
-            "name": "deepseek-v4-flash",
-            "display_name": "AgentRouter DeepSeek V4 Flash",
+            "name": "glm-5.2",
+            "display_name": "AgentRouter GLM 5.2",
             "max_tokens": 1000000,
             "max_output_tokens": 4096,
             "capabilities": {
@@ -194,8 +216,8 @@ Recommended Zed settings:
             }
           },
           {
-            "name": "deepseek-v4-pro",
-            "display_name": "AgentRouter DeepSeek V4 Pro",
+            "name": "claude-opus-4-8",
+            "display_name": "AgentRouter Claude Opus 4.8",
             "max_tokens": 1000000,
             "max_output_tokens": 4096,
             "capabilities": {
@@ -214,7 +236,7 @@ Recommended Zed settings:
   "agent": {
     "default_model": {
       "provider": "AgentRouter Proxy",
-      "model": "deepseek-v4-flash"
+      "model": "glm-5.2"
     }
   }
 }
