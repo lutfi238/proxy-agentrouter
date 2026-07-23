@@ -2,10 +2,13 @@
 
 Ultra-lightweight OpenAI-compatible reverse proxy for AgentRouter.
 
-The server exposes the endpoint most OpenAI-compatible clients expect:
+The server exposes the endpoints most OpenAI-compatible clients expect:
 
+- `POST /chat/completions`
 - `POST /v1/chat/completions`
+- `POST /responses`
 - `POST /v1/responses`
+- `GET /models`
 - `GET /v1/models`
 - `GET /healthz`
 
@@ -41,8 +44,8 @@ Copy-Item .env.example .env
 Most deployments only need these values:
 
 ```env
-LISTEN_ADDR=:8080
-OPENAI_BASE_URL=http://localhost:8080/v1
+LISTEN_ADDR=:7676
+OPENAI_BASE_URL=http://localhost:7676/v1
 OPENAI_API_KEY=local-placeholder-key
 OPENAI_MODEL=deepseek-v4-pro
 AGENTROUTER_BASE_URL=https://agentrouter.org
@@ -67,7 +70,7 @@ AGENTROUTER_STAINLESS_PACKAGE_VERSION=0.93.0
 AGENTROUTER_INJECT_BILLING_HEADER=true
 AGENTROUTER_BILLING_HEADER=x-anthropic-billing-header: cc_version=2.1.145.560; cc_entrypoint=sdk-cli; cch=00000;
 AGENTROUTER_MODEL_PREFIX=agentrouter/
-AGENTROUTER_DEFAULT_MAX_TOKENS=4096
+AGENTROUTER_DEFAULT_MAX_TOKENS=65536
 AGENTROUTER_MODELS=claude-haiku-4-5-20251001,claude-opus-4-6,deepseek-v4-flash,deepseek-v4-pro,glm-5.1
 ```
 
@@ -84,7 +87,7 @@ Then call it like an OpenAI-compatible API:
 ```powershell
 $env:AGENTROUTER_TOKEN = "your-agentrouter-token"
 
-curl.exe http://localhost:8080/v1/chat/completions `
+curl.exe http://localhost:7676/v1/chat/completions `
   -H "Authorization: Bearer $env:AGENTROUTER_TOKEN" `
   -H "Content-Type: application/json" `
   -d '{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"Say hello"}],"max_tokens":128}'
@@ -93,7 +96,7 @@ curl.exe http://localhost:8080/v1/chat/completions `
 Streaming:
 
 ```powershell
-curl.exe -N http://localhost:8080/v1/chat/completions `
+curl.exe -N http://localhost:7676/v1/chat/completions `
   -H "Authorization: Bearer $env:AGENTROUTER_TOKEN" `
   -H "Content-Type: application/json" `
   -d '{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"Stream a short greeting"}],"stream":true}'
@@ -104,7 +107,7 @@ curl.exe -N http://localhost:8080/v1/chat/completions `
 Use this proxy as the OpenAI base URL:
 
 ```text
-OPENAI_BASE_URL=http://localhost:8080/v1
+OPENAI_BASE_URL=http://localhost:7676/v1
 OPENAI_API_KEY=local-placeholder-key
 OPENAI_MODEL=deepseek-v4-pro
 ```
@@ -114,7 +117,7 @@ OPENAI_MODEL=deepseek-v4-pro
 For apps that ask for a full endpoint, use:
 
 ```text
-http://localhost:8080/v1/chat/completions
+http://localhost:7676/v1/chat/completions
 ```
 
 ## VS Code: OAI Compatible Copilot
@@ -125,7 +128,7 @@ Recommended VS Code settings:
 
 ```json
 {
-  "oaicopilot.baseUrl": "http://localhost:8080/v1",
+  "oaicopilot.baseUrl": "http://localhost:7676/v1",
   "oaicopilot.models": [
     {
       "id": "deepseek-v4-pro",
@@ -162,7 +165,9 @@ For maximum compatibility with VS Code Copilot chat tools, `apiMode: "openai"` i
 
 Zed custom providers use the built-in `openai_compatible` provider. Its custom provider format is configured under `language_models.openai_compatible.<Provider Name>` and calls this proxy at:
 
+- `POST /chat/completions`
 - `POST /v1/chat/completions` when `capabilities.chat_completions` is `true`.
+- `POST /responses`
 - `POST /v1/responses` when `capabilities.chat_completions` is `false`.
 
 Recommended Zed settings:
@@ -172,7 +177,7 @@ Recommended Zed settings:
   "language_models": {
     "openai_compatible": {
       "AgentRouter Proxy": {
-        "api_url": "http://localhost:8080/v1",
+        "api_url": "http://localhost:7676/v1",
         "available_models": [
           {
             "name": "deepseek-v4-flash",

@@ -154,7 +154,7 @@ func loadConfig() config {
 		InjectBillingHeader: envBool("AGENTROUTER_INJECT_BILLING_HEADER", true),
 		BillingHeaderText:   env("AGENTROUTER_BILLING_HEADER", "x-anthropic-billing-header: cc_version=2.1.145.560; cc_entrypoint=sdk-cli; cch=00000;"),
 		ModelPrefix:         env("AGENTROUTER_MODEL_PREFIX", "agentrouter/"),
-		DefaultMaxTokens:    envInt("AGENTROUTER_DEFAULT_MAX_TOKENS", 4096),
+		DefaultMaxTokens:    envInt("AGENTROUTER_DEFAULT_MAX_TOKENS", 32768),
 		Timeout:             timeout,
 		MaxBodyBytes:        int64(envInt("MAX_BODY_BYTES", 16*1024*1024)),
 		Models:              envCSV("AGENTROUTER_MODELS", []string{"claude-haiku-4-5-20251001", "claude-opus-4-6", "deepseek-v4-flash", "deepseek-v4-pro", "glm-5.1"}),
@@ -173,8 +173,11 @@ func newServer(cfg config) *server {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("/models", s.handleModels)
 	mux.HandleFunc("/v1/models", s.handleModels)
+	mux.HandleFunc("/chat/completions", s.handleChatCompletions)
 	mux.HandleFunc("/v1/chat/completions", s.handleChatCompletions)
+	mux.HandleFunc("/responses", s.handleResponses)
 	mux.HandleFunc("/v1/responses", s.handleResponses)
 	mux.HandleFunc("/", s.handleNotFound)
 	return mux
@@ -505,6 +508,8 @@ func (s *server) translateRequest(req openAIChatRequest) (map[string]any, error)
 	if s.cfg.InjectBillingHeader && strings.TrimSpace(s.cfg.BillingHeaderText) != "" && !hasBillingHeader(systemBlocks) {
 		systemBlocks = append([]map[string]any{textBlock(s.cfg.BillingHeaderText)}, systemBlocks...)
 	}
+
+	log.Printf("chat request model=%s stream=%v tools=%d default_max_tokens=%d requested_max_tokens=%s requested_max_completion_tokens=%s upstream_max_tokens=%d", model, req.Stream, len(req.Tools), s.cfg.DefaultMaxTokens, optionalIntString(req.MaxTokens), optionalIntString(req.MaxCompletionTokens), maxTokens)
 
 	body := map[string]any{
 		"model":      model,
@@ -1828,6 +1833,12 @@ func isLocalClientAPIKey(apiKey string) bool {
 	}
 }
 
+func optionalIntString(value *int) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.Itoa(*value)
+}
 func stringValue(value any) string {
 	switch v := value.(type) {
 	case string:

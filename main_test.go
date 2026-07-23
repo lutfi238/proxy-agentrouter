@@ -399,3 +399,62 @@ func newTestServer(baseURL string) *server {
 	}
 	return newServer(cfg)
 }
+
+func TestChatCompletionsRootAlias(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: content_block_delta\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"OK\"}}\n\n")
+		fmt.Fprint(w, "event: message_stop\n")
+		fmt.Fprint(w, "data: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer upstream.Close()
+
+	srv := newTestServer(upstream.URL)
+	req := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(`{
+  "model": "deepseek-v4-pro",
+  "messages": [{"role":"user","content":"Say hello"}]
+}`))
+	req.Header.Set("Authorization", "Bearer client-token")
+	rec := httptest.NewRecorder()
+
+	srv.routes().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	choices := got["choices"].([]any)
+	message := choices[0].(map[string]any)["message"].(map[string]any)
+	if message["content"] != "OK" {
+		t.Fatalf("content = %#v", message["content"])
+	}
+}
+
+func TestModelsEndpointAliases(t *testing.T) {
+	srv := newTestServer("http://upstream.example")
+	for _, path := range []string{"/models", "/v1/models"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			rec := httptest.NewRecorder()
+
+			srv.routes().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+			}
+			var got map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			data := got["data"].([]any)
+			model := data[0].(map[string]any)
+			if model["id"] != "deepseek-v4-pro" {
+				t.Fatalf("model id = %#v", model["id"])
+			}
+		})
+	}
+}
