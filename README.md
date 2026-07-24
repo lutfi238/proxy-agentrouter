@@ -79,7 +79,7 @@ AGENTROUTER_INJECT_BILLING_HEADER=true
 AGENTROUTER_BILLING_HEADER=x-anthropic-billing-header: cc_version=2.1.145.560; cc_entrypoint=sdk-cli; cch=00000;
 AGENTROUTER_MODEL_PREFIX=agentrouter/
 AGENTROUTER_DEFAULT_MAX_TOKENS=65536
-AGENTROUTER_MODELS=claude-opus-4-6,claude-opus-4-7,claude-opus-4-8,glm-5.2,gpt-5.5
+AGENTROUTER_MODELS=claude-opus-4-6,claude-opus-4-7,claude-opus-4-8,glm-5.2,gpt-5.5,kimi-k3
 ```
 
 If a client sends `model: "agentrouter/glm-5.2"`, the default `AGENTROUTER_MODEL_PREFIX` strips `agentrouter/` before forwarding `glm-5.2` upstream.

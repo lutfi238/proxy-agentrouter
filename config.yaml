@@ -560,6 +560,8 @@ custom_providers:
       context_length: 1000000
     gpt-5.5:
       context_length: 1000000
+    kimi-k3:
+      context_length: 1000000
 
 # ── Fallback Model ────────────────────────────────────────────────────
 # Automatic provider failover when primary is unavailable.

@@ -384,7 +384,7 @@ func TestLoadConfigUsesCurrentProviderModels(t *testing.T) {
 	}
 
 	cfg := loadConfig()
-	want := []string{"claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "glm-5.2", "gpt-5.5"}
+	want := []string{"claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "glm-5.2", "gpt-5.5", "kimi-k3"}
 	if !reflect.DeepEqual(cfg.Models, want) {
 		t.Fatalf("models = %#v, want %#v", cfg.Models, want)
 	}

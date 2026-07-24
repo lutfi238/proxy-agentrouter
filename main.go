@@ -163,6 +163,7 @@ func loadConfig() config {
 			"claude-opus-4-8",
 			"glm-5.2",
 			"gpt-5.5",
+			"kimi-k3",
 		}),
 	}
 }
